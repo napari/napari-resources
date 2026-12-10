@@ -8,7 +8,7 @@ For a quick download link to the up-to-date logos, see the dowload section of th
 
 ### License
 
-The resources in this repo are available under a [CC-BY-NC-ND 4.0] license.
+The resources in this repo are available under a [CC-BY-SA 4.0] license.
 The package source code is available under a [BSD 3-Clause](LICENSE) license.
 
 We further kindly request that you follow the guidelines below when using the
@@ -180,4 +180,4 @@ ships with the package, so it is available automatically; it is only
 regenerated from its sources when the underlying fonts change
 (`uv run python -m napari_resources.generate_font <dest_dir>`).
 
-[CC-BY-NC-ND 4.0]: https://creativecommons.org/licenses/by-nc-nd/4.0/
+[CC-BY-SA 4.0]: https://creativecommons.org/licenses/by-sa/4.0/
