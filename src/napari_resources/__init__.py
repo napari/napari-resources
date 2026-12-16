@@ -16,7 +16,9 @@ __all__ = ["logo_path", "logo_templates", "logo_variants"]
 logos_dir = _resources.files("napari_resources.resources.logos")
 
 
-def logo_path(variant: str = "gradient", template: str = "plain", mode: Literal["dark", "light"] = "dark") -> Path:
+def logo_path(
+    variant: str = "gradient", template: str = "plain", mode: Literal["dark", "light", "auto"] = "dark"
+) -> Path:
     """Return the path to a generated logo SVG.
 
     Parameters
@@ -26,7 +28,9 @@ def logo_path(variant: str = "gradient", template: str = "plain", mode: Literal[
     template : str
         One of logo_templates()
     mode : str
-        One of `dark` or `light`
+        `dark`, `light`, or `auto`: both in one file, for web pages, with
+        each differing colour as CSS `light-dark(<light>, <dark>)`, so the
+        page's color-scheme picks (inline the svg for it to follow the page).
 
     Returns
     -------
@@ -45,8 +49,8 @@ def logo_path(variant: str = "gradient", template: str = "plain", mode: Literal[
         raise ValueError(f"variant must be one of {set(logo_variants())}; got '{variant}'")
     if template not in logo_templates():
         raise ValueError(f"template must be one of {set(logo_templates())}; got '{template}'")
-    if mode not in ("dark", "light"):
-        raise ValueError(f"mode must be either 'light' or 'dark'; got '{mode}'")
+    if mode not in ("dark", "light", "auto"):
+        raise ValueError(f"mode must be 'light', 'dark' or 'auto'; got '{mode}'")
 
     name = f"{variant}-{template}-{mode}"
     resource = logos_dir / "generated" / f"{name}.svg"

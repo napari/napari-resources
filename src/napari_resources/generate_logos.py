@@ -55,7 +55,12 @@ def _dict_from_svgs(directory):
 
 
 def _change_border_color(root, color):
-    """Replace outer-border's color with the given color in an svg document."""
+    """Replace outer-border's color with the given color in an svg document.
+
+    `color` is a colour, or a function from the current colour to the new one.
+    """
+    recolor = color if callable(color) else lambda _: color
+
     # change the color of the border
     # this affects anything labeled as `outer-border` as well as children nodes
     base_logo_border = root.findall(border_xpath, namespaces=namespace)
@@ -63,15 +68,92 @@ def _change_border_color(root, color):
         for element in (border, *border.getchildren()):
             if not element.get("style"):
                 continue
-            new_border_style = re.sub(fill_color_regex, f"fill:{color};", element.get("style"))
-            new_border_style = re.sub(stroke_color_regex, f"stroke:{color};", new_border_style)
+            new_border_style = re.sub(fill_color_regex, lambda m: f"fill:{recolor(m[1])};", element.get("style"))
+            new_border_style = re.sub(stroke_color_regex, lambda m: f"stroke:{recolor(m[1])};", new_border_style)
             element.set("style", new_border_style)
 
     # change the color of the text if present
     napari_text = root.find(napari_text_xpath, namespaces=namespace)
     if napari_text is not None:
-        new_text_style = re.sub(fill_color_regex, f"fill:{color};", napari_text.get("style"))
+        new_text_style = re.sub(fill_color_regex, lambda m: f"fill:{recolor(m[1])};", napari_text.get("style"))
         napari_text.set("style", new_text_style)
+
+
+# Inkscape's editor data: not needed to draw the logo.
+EDITOR_NAMESPACES = (
+    "http://www.inkscape.org/namespaces/inkscape",
+    "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "http://creativecommons.org/ns#",
+    "http://purl.org/dc/elements/1.1/",
+)
+XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+# <title> too: the templates' "Artboard 1" would show as a tooltip on a page.
+REMOVED_ELEMENTS = {"{http://www.w3.org/2000/svg}" + tag for tag in ("style", "metadata", "title")}
+class_rule_regex = re.compile(r"\.([\w-]+)\s*\{([^}]*)\}")
+
+
+def _in_editor_namespace(name):
+    return isinstance(name, str) and name.startswith(tuple("{" + ns + "}" for ns in EDITOR_NAMESPACES))
+
+
+def _make_web_safe(root, id_prefix):
+    """Make an svg safe to paste into a web page, drawing exactly as before.
+
+    Pasted inline, an svg's <style> applies to the whole page and its ids
+    must be unique in the page. So: the <style> block's class rules become
+    attributes on the elements they styled; its ids get `id_prefix`
+    (a reference to an id that doesn't exist draws nothing, so it becomes
+    `none`); Inkscape's editor data and the leftover <title> go.
+    """
+    rules = []
+    for style in root.iterfind(".//svg:style", namespaces=namespace):
+        css = style.text or ""
+        rules += class_rule_regex.findall(css)
+        if class_rule_regex.sub("", css).strip():
+            raise ValueError(f"only .class rules are supported in <style>, got: {css!r}")
+
+    for element in list(root.iter()):
+        if element.tag in REMOVED_ELEMENTS or _in_editor_namespace(element.tag):
+            element.getparent().remove(element)
+
+    for element in root.iter():
+        if not isinstance(element.tag, str):  # comments
+            continue
+        for name in [name for name in element.attrib if _in_editor_namespace(name)]:
+            del element.attrib[name]
+        if "-inkscape-" in element.get("style", ""):
+            declarations = element.get("style").split(";")
+            element.set("style", ";".join(d for d in declarations if not d.strip().startswith("-inkscape-")))
+        classes = element.attrib.pop("class", "").split()
+        inline = {decl.split(":", 1)[0].strip() for decl in element.get("style", "").split(";") if ":" in decl}
+        # A class rule beats an attribute, and the style attribute beats both.
+        for name, declarations in rules:
+            if name in classes:
+                for declaration in filter(str.strip, declarations.split(";")):
+                    prop, value = (part.strip() for part in declaration.split(":", 1))
+                    if prop not in inline:
+                        element.set(prop, value)
+
+    ids = {element.get("id") for element in root.iter() if isinstance(element.tag, str) and element.get("id")}
+
+    def prefixed(match):
+        return f"url(#{id_prefix}{match[1]})" if match[1] in ids else "none"
+
+    for element in root.iter():
+        if not isinstance(element.tag, str):
+            continue
+        if element.get("id"):
+            element.set("id", id_prefix + element.get("id"))
+        for name, value in element.attrib.items():
+            if "url(#" in value:
+                element.set(name, re.sub(r"url\(#([^)]+)\)", prefixed, value))
+        for name in ("href", XLINK_HREF):
+            value = element.get(name)
+            if value and value.startswith("#"):
+                element.set(name, "#" + id_prefix + value[1:])
+
+    etree.cleanup_namespaces(root)
 
 
 def _copy_defs(orig, dest):
@@ -110,17 +192,24 @@ def generate_single_logo(
 
     if mode == "light":
         color = None
-    elif mode == "dark":
+    elif mode in ("dark", "auto"):
         if variant not in DARK_VARIANT_COLORS:
             raise ValueError(
                 f"No dark-mode color is defined for variant {variant!r}; pass a custom hex color as the mode instead."
             )
         color = DARK_VARIANT_COLORS[variant]
+        if mode == "auto":
+            # Both in one file: CSS picks by the page's color-scheme.
+            dark = color
+
+            def color(light):
+                return f"light-dark({light}, {dark})"
+
     elif mode.startswith("#") and len(mode) == 7:
         color = mode
         mode = "custom"
     else:
-        raise ValueError(f"mode must be either light or dark, or a valid hex color code. Got {mode}")
+        raise ValueError(f"mode must be either light, dark or auto, or a valid hex color code. Got {mode}")
 
     # extract the variant logo and color
     variant_root = etree.parse(variant_path).getroot()
@@ -135,11 +224,15 @@ def generate_single_logo(
     if mode != "light":
         _change_border_color(new_root, color)
     _copy_defs(variant_root, new_root)
+    _make_web_safe(new_root, id_prefix=f"napari-{variant}-{template}-{mode}-")
 
     # generate outputs
     output_svg = output_dir / f"{variant}-{template}-{mode}.svg"
     output_svg.parent.mkdir(parents=True, exist_ok=True)
     new_tree.write(output_svg, pretty_print=True, xml_declaration=True, encoding="utf-8")
+    # light-dark() is for browsers; inkscape and imagemagick don't know it.
+    if mode == "auto":
+        return output_svg
     if png:
         subprocess.run(
             ["inkscape", output_svg, "-o", output_svg.with_suffix(".png")],
@@ -232,7 +325,7 @@ def generate_logos(
     available_variants = _dict_from_svgs(variants_dir)
     selected_templates = selected_templates or list(available_templates)
     selected_variants = selected_variants or list(available_variants)
-    selected_modes = selected_modes or ("light", "dark")
+    selected_modes = selected_modes or ("light", "dark", "auto")
 
     for variant, template, mode in product(selected_variants, selected_templates, selected_modes):
         generated_svg = generate_single_logo(
@@ -315,7 +408,8 @@ def main() -> None:
         type=str,
         multiple=True,
         help='Logo mode to generate. Can be either "light" (uses variant base color),'
-        '"dark" (must be in the hardcoded mapping), or a custom hex color code (e.g: #a0a0a0)',
+        '"dark" (must be in the hardcoded mapping), "auto" (both, picked by CSS light-dark() '
+        "on web pages), or a custom hex color code (e.g: #a0a0a0)",
     )
     @click.option("-p", "--png", is_flag=True, help="Also generate as png (requires inkscape).")
     @click.option("-i", "--icons", is_flag=True, help="Also generate icons (requires icnsutils).")
