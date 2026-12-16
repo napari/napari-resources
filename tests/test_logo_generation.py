@@ -32,20 +32,21 @@ def test_logos_are_safe_to_inline(generated):
         assert refs <= ids, f"{svg.name}: references to missing ids {refs - ids}"
 
 
+def _read(generated, variant, template, mode):
+    """A generated logo, with its id prefix made the same for every mode."""
+    text = (generated / f"{variant}-{template}-{mode}.svg").read_text("utf-8")
+    return text.replace(f"napari-{variant}-{template}-{mode}-", "ID-")
+
+
+@pytest.mark.parametrize("template", ["plain", "text"])
 @pytest.mark.parametrize("variant", sorted(DARK_VARIANT_COLORS))
-def test_auto_is_light_and_dark_in_one(generated, variant):
+def test_auto_is_light_and_dark_in_one(generated, variant, template):
     """light-dark(a, b) -> a gives the light logo, -> b the dark one (ids aside)."""
-    for template in ("plain", "text"):
-
-        def read(mode):
-            text = (generated / f"{variant}-{template}-{mode}.svg").read_text("utf-8")
-            return text.replace(f"napari-{variant}-{template}-{mode}-", "ID-")
-
-        auto = read("auto")
-        assert f", {DARK_VARIANT_COLORS[variant]})" in auto
-        pick = lambda side: re.sub(r"light-dark\(([^,]+), ([^)]+)\)", lambda m: m[side], auto)  # noqa: E731
-        assert pick(1) == read("light")
-        assert pick(2) == read("dark")
+    auto = _read(generated, variant, template, "auto")
+    assert f", {DARK_VARIANT_COLORS[variant]})" in auto
+    light_dark = re.compile(r"light-dark\(([^,]+), ([^)]+)\)")
+    assert light_dark.sub(r"\1", auto) == _read(generated, variant, template, "light")
+    assert light_dark.sub(r"\2", auto) == _read(generated, variant, template, "dark")
 
 
 def test_logo_path_auto():
